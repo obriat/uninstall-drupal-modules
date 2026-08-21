@@ -52,8 +52,8 @@ class UninstallDrupalModulePlugin implements PluginInterface, EventSubscriberInt
     public function activate(Composer $composer, IOInterface $io)
     {
         $this->composer = $composer;
-        $this->executor = new ProcessExecutor($this->io);
         $this->io = $io;
+        $this->executor = new ProcessExecutor($this->io);
     }
 
     /**
