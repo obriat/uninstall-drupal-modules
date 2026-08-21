@@ -47,6 +47,13 @@ class UninstallDrupalModulePlugin implements PluginInterface, EventSubscriberInt
     protected $config;
 
     /**
+     * The Drush binary to run.
+     *
+     * @var string
+     */
+    protected $drush;
+
+    /**
      * {@inheritdoc}
      */
     public function activate(Composer $composer, IOInterface $io)
@@ -54,6 +61,7 @@ class UninstallDrupalModulePlugin implements PluginInterface, EventSubscriberInt
         $this->composer = $composer;
         $this->io = $io;
         $this->executor = new ProcessExecutor($this->io);
+        $this->drush = $this->getDrushBinary();
     }
 
     /**
@@ -97,7 +105,7 @@ class UninstallDrupalModulePlugin implements PluginInterface, EventSubscriberInt
             foreach ($info_files as $key => $info_file) {
                 $sep = ($key === array_key_last($info_files)) ? '└' : '├';
                 $module_name = $info_file->getBasename('.info.yml');
-                $this->executeCommand('drush pm:uninstall %s -y', $module_name);
+                $this->executeCommand($this->drushCommand('pm:uninstall %s -y'), $module_name);
                 $output = trim($this->executor->getErrorOutput());
                 if (substr($output, 0, 10) === '[success] ') {
                     $this->io->write('    ' . $sep . '─ drush pmu ' . $module_name . ': <info>' . substr($output, 10) . '</info>');
@@ -114,14 +122,14 @@ class UninstallDrupalModulePlugin implements PluginInterface, EventSubscriberInt
                 $theme_name = $info_file->getBasename('.info.yml');
                 if ($theme_name === $system_themes['default']) {
                     $this->io->write('    ├─ ' . $theme_name . ' <comment>is the current default theme, revert it to stark!</comment>');
-                    $this->executeCommand('drush config-set system.theme default stark -y');
+                    $this->executeCommand($this->drushCommand('config-set system.theme default stark -y'));
                 }
                 if ($theme_name === $system_themes['admin']) {
                     $this->io->write('    ├─ ' . $theme_name . ' <comment>is the current admin theme, revert it to stark!</comment>');
-                    $this->executeCommand('drush config-set system.theme admin stark -y');
+                    $this->executeCommand($this->drushCommand('config-set system.theme admin stark -y'));
                 }
 
-                $this->executeCommand('drush theme:uninstall %s -y', $theme_name);
+                $this->executeCommand($this->drushCommand('theme:uninstall %s -y'), $theme_name);
                 $output = trim($this->executor->getErrorOutput());
                 if (substr($output, 0, 10) === '[success] ') {
                     $this->io->write('    ' . $sep . '─ drush thun ' . $theme_name . ': <info>' . substr($output, 10) . '</info>');
@@ -154,12 +162,53 @@ class UninstallDrupalModulePlugin implements PluginInterface, EventSubscriberInt
     }
 
     /**
+     * Return the Drush binary to run.
+     *
+     * The project's own Drush is used when it is installed, as `drush` is not
+     * always in the PATH (Docker based environments, CI images). It can be
+     * overridden with the `extra.uninstall-drupal-modules.drush` setting of
+     * the root package.
+     *
+     * @return string
+     *   The Drush binary, ready to be inserted in a command line.
+     */
+    protected function getDrushBinary()
+    {
+        $extra = $this->composer->getPackage()->getExtra();
+        if (!empty($extra['uninstall-drupal-modules']['drush'])) {
+            return escapeshellarg($extra['uninstall-drupal-modules']['drush']);
+        }
+
+        $local = $this->composer->getConfig()->get('bin-dir') . '/drush';
+        if (is_executable($local)) {
+            return escapeshellarg($local);
+        }
+
+        return 'drush';
+    }
+
+    /**
+     * Build a Drush command line.
+     *
+     * @param  string $command
+     *   The Drush command, with its `sprintf()` placeholders if any.
+     * @return string
+     *   The command line, to be passed to executeCommand().
+     */
+    protected function drushCommand($command)
+    {
+        // The binary is not a sprintf() format: protect its percent signs, as
+        // the result is used as the format string by executeCommand().
+        return str_replace('%', '%%', $this->drush) . ' ' . $command;
+    }
+
+    /**
      * Return the default and admin theme.
      * @return array
      */
     protected function getSystemThemes()
     {
-        $this->executor->execute('drush config-get --format=json system.theme', $output);
+        $this->executor->execute($this->drushCommand('config-get --format=json system.theme'), $output);
         $json = json_decode($output, true);
         return [
             'default' => $json['default'] ?? '',
